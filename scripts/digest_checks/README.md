@@ -26,3 +26,6 @@ edited by these scripts.
 | Full e-mail preview, effective config (cron sends no `min_score` => 0) | `python scripts/digest_checks/canada_preview.py --check --html preview.html` |
 | Same with a representative override | `python scripts/digest_checks/canada_preview.py --check --min-score 5 --html preview_min5.html` |
 | `DIGEST_TITLE_KEYWORDS` with explicit values (compare with Render's real value BEFORE enabling) | `python scripts/digest_checks/check_title_keywords.py [--keywords "a,b"]` |
+| Admisión por título de Chile/Remoto idéntica a `master` (variable sin definir y con override) y Canadá admite las familias nuevas | `python scripts/digest_checks/title_admission_vs_base.py [--override "a,b"]` |
+
+`digest_title_keywords` keeps the code default of `master`; Canada admits Business Systems Analyst / IT Business Analyst / HRIS by title family (`_CANADA_FAMILY`), independent of that variable.

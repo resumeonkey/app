@@ -47,7 +47,7 @@ def main():
     else:
         os.environ.pop("DIGEST_TITLE_KEYWORDS", None)
         from backend.config import Settings
-        scenarios = [("default del código", Settings().digest_title_keywords), ("default anterior (master)", OLD_DEFAULT),
+        scenarios = [("default del código (= master)", Settings().digest_title_keywords), ("default anterior (master, referencia)", OLD_DEFAULT),
                      ("override estrecho", NARROW)]
     dropped_any = False
     for name, value in scenarios:
