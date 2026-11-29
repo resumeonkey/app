@@ -103,7 +103,7 @@ def _job_card(job: dict) -> str:
       <p class="card-title">{e(job.get("title"))}</p>
       <p class="card-company">{e(job.get("company"))}</p>
     </div>
-    {_score_badge(int(job.get("score") or 0))}
+    {_score_badge(int((job.get("rank_score") if job.get("rank_score") is not None else job.get("score")) or 0))}
   </div>
   <p class="card-loc">📍 {" · ".join(m for m in meta if m)}</p>
   {tags_html}

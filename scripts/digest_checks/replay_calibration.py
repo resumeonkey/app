@@ -57,7 +57,7 @@ async def main() -> int:
         out = outcomes.get(fx["job"]["url"], ("discard", "sin_resultado", None))
         ok = check(fx["expect"], out)
         failed += not ok
-        shown = f"score={out[1]['score']}" if out[0] == "score" else f"descartada: {out[1]}"
+        shown = (f"score={out[1]['score']}" + (f" rank_score={out[1]['rank_score']}" if "rank_score" in out[1] else "")) if out[0] == "score" else f"descartada: {out[1]}"
         print(f"{'PASS' if ok else 'FAIL'} | {fx['label'][:78]} | {shown} | esperado={json.dumps(fx['expect'])}")
     applied = _load_applied()
     for label, job in APPLIED_FIXTURES:

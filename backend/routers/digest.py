@@ -23,7 +23,7 @@ from backend.database import get_db
 from backend.models.digest import DigestJob, DigestSent
 from backend.services.digest_fixtures import APPLIED_FIXTURES, FIXTURES, check
 from backend.services.digest_pipeline import (  # noqa: F401
-    _canada_rank_key, complete_descriptions, extract_facts, fetch_posting, looks_blocked, process_list, split_canada_sections,
+    _canada_rank_key, complete_descriptions, extract_facts, fetch_posting, looks_blocked, process_list, select_canada,
 )
 from backend.services.digest_rubrics import CANADA, LIST_KEYS, REMOTE, normalize
 from backend.services.digest_sources import fetch_list_jobs
@@ -231,16 +231,13 @@ async def run_digest(
 
     for key, n_jobs, items, list_stats, _jobs in results:
         stats[key] = list_stats
-        pool = [i for i in items if i["score"] >= min_score]
         if key == CANADA:
-            # Main list: verified publish date within the window. Official open postings without a verifiable
-            # publish date and with good fit are shown apart.
-            lists[key], lists["canada_undated"] = split_canada_sections(
-                pool, s.digest_max_per_list, s.digest_canada_undated_max)
+            # `min_score` scale for Canada = `rank_score`; order/trim/sections all in select_canada (digest_pipeline).
+            lists[key], lists["canada_undated"] = select_canada(items, min_score, s.digest_max_per_list, s.digest_canada_undated_max)
             list_stats["window_days"] = s.digest_canada_max_age_days
             list_stats["undated_shown"] = len(lists["canada_undated"])
         else:
-            lists[key] = pool[: s.digest_max_per_list]
+            lists[key] = [i for i in items if i["score"] >= min_score][: s.digest_max_per_list]
         found += n_jobs
         scored += list_stats["scored"]
         unscored += list_stats.get("unscored_llm_failed", 0)

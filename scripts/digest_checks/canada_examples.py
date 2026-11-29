@@ -154,10 +154,9 @@ async def run(repo: str):
         row = {"outcome": out[0] if out else "none"}
         if out and out[0] == "score":
             it = out[1]
-            row.update(score=it["score"], reason=it["reason"], components=it["components"],
+            row.update(score=it["score"], rank_score=it.get("rank_score", it["score"]), reason=it["reason"], components=it["components"],
                        section=section_of.get(j["url"], "not_in_top"), pathway=it.get("pathway"),
-                       degree_gap=it.get("degree_gap"), logistics=it.get("logistics"), date_status=it.get("date_status"),
-                       score_base=it.get("score_base"))
+                       degree_gap=it.get("degree_gap"), logistics=it.get("logistics"), date_status=it.get("date_status"))
         else:
             row["reason"] = out[1] if out else "?"
         rows[j["url"].rsplit("/", 1)[-1]] = row
@@ -218,13 +217,14 @@ def main_cli():
 def _fmt(r: dict) -> str:
     if r["outcome"] != "score":
         return f"descartada: {r['reason']}"
-    return f"{r['score']}/10 [{r.get('section', 'principal')}]"
+    rs = r.get("rank_score", r["score"])
+    return f"{rs}/10 [{r.get('section', 'principal')}]" + (f" (score {r['score']})" if rs != r["score"] else "")
 
 
 def _prac(r: dict) -> str:
     if r["outcome"] != "score":
         return f"descartada: {r['reason']}"
-    return f"prac {r['components'].get('practicidad')} · {r['score']}/10"
+    return f"prac {r['components'].get('practicidad')} · {r.get('rank_score', r['score'])}/10"
 
 
 if __name__ == "__main__":

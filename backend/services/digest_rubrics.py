@@ -616,16 +616,32 @@ def _canada_practicality(job: dict, f: dict) -> tuple[int, str]:
     return 0, "ubicación incierta"
 
 
+def _canada_totals(job: dict, f: dict, raw_legacy: int, raw_rank: int, parts_legacy: list[str], parts_rank: list[str]):
+    """Apply the same caps (no verified text <= 6; foreign-platform/automation/growth-PM total <= 5) to both scales."""
+    out = []
+    for raw, parts in ((raw_legacy, parts_legacy), (raw_rank, parts_rank)):
+        total = max(0, min(10, raw))
+        total, verified = cap_without_text(job, total, parts)
+        if f.get("_fit_cap") and total > FIT_CAP_TOTAL:
+            total = FIT_CAP_TOTAL
+            parts.append(f"tope total {FIT_CAP_TOTAL}/10 por encaje")
+        out.append((total, verified))
+    return out
+
+
 def score_canada(job: dict, f: dict) -> dict:
-    """Visible score = job fit + differentiator + practicality (+ penalties). The immigration contribution inferred
-    from the title (`visa_from_title`) NO LONGER orders the digest: it is shown apart in `pathway`. `score_base`
-    keeps the previous formula (with that contribution) for traceability only."""
+    """Two explicit scales, both 0-10 with the SAME caps:
+      * `score`      = the contract existing consumers read (calibration, DigestSent, saved jobs): the original formula
+                       Ajuste + Dif + Visa(inferred from the title) + Prac + penalties, with its caps.
+      * `rank_score` = the Canada job ranking: Ajuste + Dif + Prac + penalties. The immigration contribution inferred
+                       from the title does NOT enter; it is shown apart in `pathway`.
+    The digest orders, applies `min_score` and trims the Canada list by `rank_score`."""
     fit = _i(f.get("fit"), 0, 4)
     sp = _s(f.get("spanish"))
     domain = _b(f.get("domain_match"))
     diff = 2 if sp in ("required", "asset") else (1 if domain else 0)
     diff_note = {"required": "español requerido", "asset": "español asset"}.get(sp, "dominio afín" if domain else "sin diferenciador")
-    visa_inferred, _ = visa_from_title(job.get("title", ""))
+    visa, visa_note = visa_from_title(job.get("title", ""))
     prac, prac_note = _canada_practicality(job, f)
     pen, pen_notes = 0, []
     degree = canada_degree(job, f)
@@ -641,17 +657,15 @@ def score_canada(job: dict, f: dict) -> dict:
     if is_quebec_only(job.get("location", "")):
         pen -= 2
         pen_notes.append("Quebec −2")
-    total = max(0, min(10, fit + diff + prac + pen))
-    score_base = max(0, min(10, fit + diff + visa_inferred + prac + pen))
     cap_note = f" (tope: {f['_fit_cap']})" if f.get("_fit_cap") else ""
-    parts = [f"Ajuste {fit}/4{cap_note}", f"Dif {diff}/2 ({diff_note})", f"Prac {prac}/2 ({prac_note})"] + pen_notes
-    total, verified = cap_without_text(job, total, parts)
-    if f.get("_fit_cap") and total > FIT_CAP_TOTAL:
-        total = FIT_CAP_TOTAL
-        parts.append(f"tope total {FIT_CAP_TOTAL}/10 por encaje")
-    return {"score": total, "score_base": score_base,
-            "components": {"ajuste": fit, "diferenciador": diff, "practicidad": prac, "penalizacion": pen},
-            "reason": " | ".join(parts), "text_verified": verified,
+    common = [f"Ajuste {fit}/4{cap_note}", f"Dif {diff}/2 ({diff_note})"]
+    parts_legacy = common + [f"Visa {visa}/2 ({visa_note})", f"Prac {prac}/2 ({prac_note})"] + pen_notes
+    parts_rank = common + [f"Prac {prac}/2 ({prac_note})"] + pen_notes
+    (total, _), (rank, verified) = _canada_totals(job, f, fit + diff + visa + prac + pen, fit + diff + prac + pen,
+                                                  parts_legacy, parts_rank)
+    return {"score": total, "rank_score": rank,
+            "components": {"ajuste": fit, "diferenciador": diff, "practicidad": prac, "penalizacion": pen, "visa": visa},
+            "reason": " | ".join(parts_rank), "reason_legacy": " | ".join(parts_legacy), "text_verified": verified,
             "pathway": canada_pathway(job, f), "degree": degree, "degree_gap": degree_gap,
             "logistics": canada_logistics(job), "date_status": date_status(job)}
 

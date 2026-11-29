@@ -454,17 +454,17 @@ def build_item(list_key: str, job: dict, f: dict, scored: dict) -> dict:
         item["timezone"] = f.get("timezone")
     if list_key == CANADA:
         # Migration pathway, degree gap, logistics and date status are shown APART from the score.
-        for key in ("score_base", "pathway", "degree", "degree_gap", "logistics", "date_status"):
+        for key in ("rank_score", "pathway", "degree", "degree_gap", "logistics", "date_status"):
             item[key] = scored.get(key)
         item["days_updated"] = job.get("days_updated")
     return item
 
 
 def _canada_rank_key(item: dict):
-    """Order of the Canada list: score, then job fit, then practicality, then the most recent posting."""
+    """Order of the Canada list: rank_score (job score, no inferred immigration), then job fit, then practicality, then the most recent posting."""
     c = item.get("components") or {}
     days = item.get("days_posted")
-    return (-item["score"], -c.get("ajuste", 0), -c.get("practicidad", 0), 10_000 if days is None else days)
+    return (-item.get("rank_score", item["score"]), -c.get("ajuste", 0), -c.get("practicidad", 0), 10_000 if days is None else days)
 
 
 def split_canada_sections(items: list[dict], max_main: int, max_undated: int, min_fit: int = 3) -> tuple[list[dict], list[dict]]:
@@ -474,6 +474,14 @@ def split_canada_sections(items: list[dict], max_main: int, max_undated: int, mi
     undated = [i for i in items if i.get("date_status") in ("undated", "updated_only")
                and (i.get("components") or {}).get("ajuste", 0) >= min_fit]
     return main[:max_main], undated[:max_undated]
+
+
+def select_canada(items: list[dict], min_score: int, max_main: int, max_undated: int) -> tuple[list[dict], list[dict]]:
+    """Single place where the Canada list is cut. Scale of `min_score` = `rank_score` (the job score the email shows,
+    without the immigration contribution inferred from the title). Order = `_canada_rank_key`; main list trimmed to
+    `max_main`, «fecha no publicada» to `max_undated` (those need Ajuste >= 3)."""
+    pool = sorted((i for i in items if i.get("rank_score", i["score"]) >= min_score), key=_canada_rank_key)
+    return split_canada_sections(pool, max_main, max_undated)
 
 
 async def process_list(list_key: str, jobs: list[dict], provider: str, model: str, *, enrich: bool = True) -> tuple[list[dict], dict, dict]:

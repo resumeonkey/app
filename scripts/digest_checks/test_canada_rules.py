@@ -14,7 +14,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 from backend.services import digest_rubrics as r  # noqa: E402
 from backend.services import digest_sources as ds  # noqa: E402
 from backend.services import ats_client as ats  # noqa: E402
-from backend.services.digest_pipeline import split_canada_sections  # noqa: E402
+from backend.services.digest_pipeline import select_canada, split_canada_sections  # noqa: E402
 
 
 def job(title="Implementation Specialist", loc="Vancouver, BC", source="greenhouse", days=2, kind="published", text=""):
@@ -114,8 +114,8 @@ class Pathway(unittest.TestCase):
     def test_pathway_does_not_change_the_score(self):
         base = r.score_canada(job(title="Implementation Specialist", text=FILLER * 4), {"fit": 3})
         qa = r.score_canada(job(title="QA Analyst", text=FILLER * 4), {"fit": 3})
-        self.assertEqual(base["score"], qa["score"])           # NOC 22222 vs TEER 1: no effect on the ranking
-        self.assertNotEqual(base["score_base"], qa["score_base"])  # the old formula still differs (traceability only)
+        self.assertEqual(base["rank_score"], qa["rank_score"])      # NOC 22222 vs TEER 1: no effect on the job ranking
+        self.assertNotEqual(base["score"], qa["score"])             # the legacy `score` still carries the title-inferred visa
 
 
 class Families(unittest.TestCase):
@@ -181,6 +181,35 @@ class DiscardRules(unittest.TestCase):
         self.assertIsNone(r.postfilter_canada(opt, {"fit": 3, "driver_license": "required"}))  # explicit "asset" wins over the model
         self.assertEqual(r.postfilter_canada(job(text="Join us." + FILLER * 3), {"fit": 3, "driver_license": "required"}),
                          "licencia_conducir_obligatoria")
+
+
+class ScoreScales(unittest.TestCase):
+    """`score` keeps master's contract (title-inferred visa included); `rank_score` is the Canada job ranking."""
+
+    def test_two_scales_same_caps(self):
+        j = job(title="Implementation Specialist", text=FILLER * 4)
+        s = r.score_canada(j, {"fit": 3, "spanish": "asset"})
+        self.assertEqual(s["rank_score"], 3 + 2 + 2)
+        self.assertEqual(s["score"], min(10, s["rank_score"] + r.visa_from_title(j["title"])[0]))
+        no_text = r.score_canada(job(title="Implementation Specialist", text="Short."), {"fit": 4, "spanish": "asset"})
+        self.assertLessEqual(no_text["score"], 6)
+        self.assertLessEqual(no_text["rank_score"], 6)
+        capped = r.score_canada(j, {"fit": 2, "spanish": "asset", "_fit_cap": 2})
+        self.assertLessEqual(capped["score"], r.FIT_CAP_TOTAL)
+        self.assertLessEqual(capped["rank_score"], r.FIT_CAP_TOTAL)
+
+    def test_select_canada_uses_rank_score_for_min_and_order(self):
+        def item(name, score, rank, fit, ds_="verified", days=1):
+            return {"title": name, "url": name, "score": score, "rank_score": rank, "date_status": ds_, "days_posted": days,
+                    "components": {"ajuste": fit, "practicidad": 2}}
+        items = [item("a", 9, 5, 3), item("b", 6, 6, 3), item("c", 6, 4, 2), item("u", 8, 8, 4, "undated", None)]
+        main, undated = select_canada(items, 0, 5, 3)
+        self.assertEqual([i["title"] for i in main], ["b", "a", "c"])     # ordered by rank_score, not by score
+        self.assertEqual([i["title"] for i in undated], ["u"])
+        main, _ = select_canada(items, 5, 5, 3)                            # min_score is on the rank_score scale
+        self.assertEqual([i["title"] for i in main], ["b", "a"])           # 'c' has score 6 but rank_score 4 -> out
+        main, _ = select_canada(items, 0, 2, 3)
+        self.assertEqual(len(main), 2)                                     # trim after ordering
 
 
 if __name__ == "__main__":

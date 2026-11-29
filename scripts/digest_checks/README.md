@@ -13,3 +13,16 @@ Run from the repo root with the backend dependencies installed.
 The replay tests the deterministic code only; it does not test the model. Facts in `canada_examples.py` are injected
 by hand ("hechos inyectados"). Expected calibration results live in `backend/services/digest_fixtures.py` and are never
 edited by these scripts.
+
+## Score scales (Canada)
+
+* `score` keeps the contract of `master` (calibration, `DigestSent`, saved jobs): Ajuste + Dif + Visa(title-inferred) + Prac + penalties, same caps.
+* `rank_score` is the Canada job ranking: the same without the title-inferred visa. The digest orders, applies `min_score`,
+  trims and shows the e-mail badge with `rank_score` (`select_canada` in `digest_pipeline.py`). Migration status (`pathway`) is shown apart.
+
+| What | Command |
+|---|---|
+| `score` identical to base (13,440-case grid, base worktree) and `rank_score` independent | `python scripts/digest_checks/score_contract_check.py [--base 9453f13]` |
+| Full e-mail preview, effective config (cron sends no `min_score` => 0) | `python scripts/digest_checks/canada_preview.py --check --html preview.html` |
+| Same with a representative override | `python scripts/digest_checks/canada_preview.py --check --min-score 5 --html preview_min5.html` |
+| `DIGEST_TITLE_KEYWORDS` with explicit values (compare with Render's real value BEFORE enabling) | `python scripts/digest_checks/check_title_keywords.py [--keywords "a,b"]` |
