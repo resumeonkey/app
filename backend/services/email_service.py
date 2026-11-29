@@ -57,6 +57,7 @@ def _score_badge(score: int) -> str:
 
 _LIST_TITLES = {
     "canada": "🇨🇦 Canadá",
+    "canada_undated": "🇨🇦 Canadá · fecha no publicada (aviso oficial abierto)",
     "chile": "🇨🇱 Chile",
     "remote": "🌎 Remoto internacional",
 }
@@ -66,8 +67,14 @@ _MODALITY = {"remote": "Remoto", "hybrid": "Híbrido", "onsite": "Presencial", "
 def _job_card(job: dict) -> str:
     e = lambda v: html.escape(str(v)) if v not in (None, "") else ""  # noqa: E731
     days = job.get("days_posted")
-    meta = [e(job.get("location")), _MODALITY.get(job.get("modality") or "unknown", ""),
-            "fecha desconocida" if days is None else ("hoy" if days == 0 else f"hace {days} día{'s' if days != 1 else ''}")]
+    if job.get("date_status") == "updated_only":
+        upd = job.get("days_updated")
+        when = "fecha de publicación no indicada" + ("" if upd is None else f" · actualizado hace {upd} día{'s' if upd != 1 else ''}")
+    elif job.get("date_status") == "undated":
+        when = "fecha no publicada"
+    else:
+        when = "fecha desconocida" if days is None else ("hoy" if days == 0 else f"hace {days} día{'s' if days != 1 else ''}")
+    meta = [e(job.get("location")), _MODALITY.get(job.get("modality") or "unknown", ""), when]
     if job.get("salary"):
         meta.append("💰 " + e(job["salary"]))
     url = str(job.get("url") or "")
@@ -88,6 +95,7 @@ def _job_card(job: dict) -> str:
     if job.get("applies_to"):
         tags.append("Aplica desde: " + e(", ".join(job["applies_to"])))
     tags_html = f'<p class="card-gap">{" · ".join(t for t in tags if t)}</p>' if tags else ""
+    extra_html = _canada_extras(job, e)
     return f"""
 <div class="card">
   <div class="card-top">
@@ -100,9 +108,29 @@ def _job_card(job: dict) -> str:
   <p class="card-loc">📍 {" · ".join(m for m in meta if m)}</p>
   {tags_html}
   <p class="card-why">{e(job.get("reason"))}</p>
+  {extra_html}
   <a class="btn" href="{html.escape(url or "#", quote=True)}" target="_blank">{"Abrir en LinkedIn →" if linkedin_only else "Postular →"}</a>
   {_kit_button(url)}
 </div>"""
+
+
+def _canada_extras(job: dict, e) -> str:
+    """Canada only: migration pathway (apart from the score), degree gap and the posting's explicit logistics."""
+    lines = []
+    pw = job.get("pathway")
+    if pw:
+        possible = pw.get("possible") or "sin vía inferida"
+        confirmed = "; ".join(pw.get("confirmed") or []) or "nada en el aviso"
+        verify = "; ".join(pw.get("to_verify") or [])
+        lines.append(f"🛂 <b>Vía posible</b> (no acreditada, no suma al puntaje): {e(possible)}. "
+                     f"<b>Confirmado en el aviso:</b> {e(confirmed)}. <b>Por verificar:</b> {e(verify)}.")
+    if job.get("degree_gap"):
+        lines.append("🎓 <b>Brecha:</b> " + e(job["degree_gap"]))
+    for lg in job.get("logistics") or []:
+        lines.append(f"📌 <b>{e(lg.get('tipo'))}:</b> {e(lg.get('texto'))}")
+    if not lines:
+        return ""
+    return '<p class="card-gap" style="line-height:1.5">' + "<br>".join(lines) + "</p>"
 
 
 def _kit_button(url: str) -> str:
@@ -115,6 +143,8 @@ def _kit_button(url: str) -> str:
 
 
 def _section(key: str, jobs: list[dict]) -> str:
+    if key == "canada_undated" and not jobs:
+        return ""   # optional section: only shown when there is something in it
     body = "\n".join(_job_card(j) for j in jobs) if jobs else \
         '<p class="intro">Sin ofertas que calcen hoy.</p>'
     return f'<h2 style="font-size:17px;margin:22px 0 8px">{_LIST_TITLES.get(key, key)} ({len(jobs)})</h2>\n{body}'
@@ -142,7 +172,7 @@ def build_digest_html(lists: dict[str, list[dict]], unscored: int = 0, list_stat
     today = date.today().strftime("%d %b %Y")
     count = sum(len(v) for v in lists.values())
     subject_line = f"{count} ofertas en 3 listas"
-    sections = "\n".join(_section(k, lists.get(k, [])) for k in ("canada", "chile", "remote"))
+    sections = "\n".join(_section(k, lists.get(k, [])) for k in ("canada", "canada_undated", "chile", "remote"))
     note = f'<p class="intro">⚠️ {unscored} oferta{"s" if unscored != 1 else ""} no pudo{"ieron" if unscored != 1 else ""} puntuarse hoy por fallos del servicio de IA.</p>' if unscored else ""
     sections = sections + "\n" + _stats_block(list_stats)
     return f"""<!DOCTYPE html>

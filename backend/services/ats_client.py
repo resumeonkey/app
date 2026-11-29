@@ -65,7 +65,9 @@ def _normalize_greenhouse(job: dict, company_name: str) -> dict | None:
         "location": location,
         "url":      url,
         "source":   "greenhouse",
+        # first_published is the real publish date; updated_at only says when the posting was last edited.
         "posted":   job.get("first_published") or job.get("updated_at"),
+        "posted_kind": "published" if job.get("first_published") else ("updated" if job.get("updated_at") else None),
         "snippet":  (job.get("content") or "")[:800],
     }
 
@@ -84,6 +86,7 @@ def _normalize_ashby(job: dict, company_name: str) -> dict | None:
         "url":      url,
         "source":   "ashby",
         "posted":   job.get("publishedAt") or job.get("publishedDate"),
+        "posted_kind": "published" if (job.get("publishedAt") or job.get("publishedDate")) else None,
         "snippet":  (job.get("descriptionPlain") or "")[:800],
     }
 
@@ -127,6 +130,7 @@ async def _fetch_company(co: dict) -> list[dict]:
                         "location": loc, "url": url,
                         "source": "lever",
                         "posted": j.get("createdAt"),
+                        "posted_kind": "published" if j.get("createdAt") else None,
                         "snippet": (j.get("descriptionPlain") or "")[:800],
                     })
     except Exception as exc:

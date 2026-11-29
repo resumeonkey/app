@@ -43,9 +43,12 @@ class Settings(BaseSettings):
     # Digest lists — editable via environment variables (e.g. CHILE_MIN_SALARY_CLP)
     digest_max_per_list: int = 5
     digest_max_age_days: int = 21
+    digest_canada_max_age_days: int = 7        # Canada list only: published within this many days (Chile/remote keep digest_max_age_days)
+    digest_canada_undated_max: int = 3         # official open postings without a verifiable publish date, shown apart
     digest_max_llm_jobs_per_list: int = 60
     digest_title_keywords: str = ("implementation,onboarding,solutions,qa,quality,tester,support,analyst,product owner,functional,"
-                                  "implementación,funcional,analista,consultor,soporte,calidad,product manager,customer success")
+                                  "implementación,funcional,analista,consultor,soporte,calidad,product manager,customer success,"
+                                  "business systems analyst,it business analyst,hris")
     chile_min_salary_clp: int = 2_000_000      # net monthly; published below this is discarded
     chile_good_salary_clp: int = 2_500_000     # net monthly; published at/above this scores +2
     remote_min_usd: int = 2_500                # monthly; published below this is discarded

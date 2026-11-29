@@ -22,7 +22,9 @@ from backend.config import get_settings
 from backend.database import get_db
 from backend.models.digest import DigestJob, DigestSent
 from backend.services.digest_fixtures import APPLIED_FIXTURES, FIXTURES, check
-from backend.services.digest_pipeline import complete_descriptions, fetch_posting, looks_blocked, extract_facts, process_list  # noqa: F401
+from backend.services.digest_pipeline import (  # noqa: F401
+    _canada_rank_key, complete_descriptions, extract_facts, fetch_posting, looks_blocked, process_list, split_canada_sections,
+)
 from backend.services.digest_rubrics import CANADA, LIST_KEYS, REMOTE, normalize
 from backend.services.digest_sources import fetch_list_jobs
 from backend.services.email_service import get_email_status, send_digest_email, send_test_email
@@ -221,7 +223,7 @@ async def run_digest(
         for m in moved:
             m["moved_from_remote"] = True
         have = {i["url"] for i in by_key[CANADA][2]}
-        by_key[CANADA][2][:] = sorted(by_key[CANADA][2] + [m for m in moved if m["url"] not in have], key=lambda x: x["score"], reverse=True)
+        by_key[CANADA][2][:] = sorted(by_key[CANADA][2] + [m for m in moved if m["url"] not in have], key=_canada_rank_key)
         gone = {i["url"] for i in canada_only}
         remote_items[:] = [i for i in remote_items if i["url"] not in gone]
         by_key[CANADA][3]["moved_from_remote"] = len(moved)
@@ -229,7 +231,16 @@ async def run_digest(
 
     for key, n_jobs, items, list_stats, _jobs in results:
         stats[key] = list_stats
-        lists[key] = [i for i in items if i["score"] >= min_score][: s.digest_max_per_list]
+        pool = [i for i in items if i["score"] >= min_score]
+        if key == CANADA:
+            # Main list: verified publish date within the window. Official open postings without a verifiable
+            # publish date and with good fit are shown apart.
+            lists[key], lists["canada_undated"] = split_canada_sections(
+                pool, s.digest_max_per_list, s.digest_canada_undated_max)
+            list_stats["window_days"] = s.digest_canada_max_age_days
+            list_stats["undated_shown"] = len(lists["canada_undated"])
+        else:
+            lists[key] = pool[: s.digest_max_per_list]
         found += n_jobs
         scored += list_stats["scored"]
         unscored += list_stats.get("unscored_llm_failed", 0)

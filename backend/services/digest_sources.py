@@ -28,6 +28,7 @@ CANADA_QUERIES = [
     "Implementation Specialist", "Implementation Analyst", "Implementation Consultant",
     "Onboarding Specialist", "Solutions Consultant", "Implementation Specialist Spanish",
     "QA Analyst UAT", "Application Support Analyst", "Technical Support Specialist Spanish",
+    "Business Systems Analyst", "IT Business Analyst", "HRIS Analyst",
 ]
 CHILE_QUERIES = [
     "Product Owner", "Product Manager", "Analista QA", "Analista funcional",
@@ -48,15 +49,21 @@ def _clean(htm: str, limit: int = 1800) -> str:
     return re.sub(r"\s+", " ", html.unescape(text)).strip()[:limit]
 
 
-def _norm(title, company, location, url, source, snippet="", posted=None) -> dict | None:
+def _norm(title, company, location, url, source, snippet="", posted=None, posted_kind=None) -> dict | None:
+    """posted_kind: "published" | "updated" | None. An updated-only date is NOT a publish date: it is kept apart
+    (days_updated) and days_posted stays None so it can never count as a recent publication."""
     title, url = (title or "").strip(), (url or "").strip()
     if not title or not url.startswith("http"):
         return None
-    return {
+    days = parse_days(posted)
+    out = {
         "title": title, "company": (company or "").strip(), "location": (location or "").strip(),
         "url": url, "source": source, "snippet": (snippet or "").strip(), "posted": posted,
-        "days_posted": parse_days(posted),
+        "days_posted": days, "posted_kind": posted_kind,
     }
+    if posted_kind == "updated":
+        out["days_posted"], out["days_updated"] = None, days
+    return out
 
 
 async def _get_json(url: str, params: dict | None = None, method: str = "GET", json_body: dict | None = None):
@@ -77,7 +84,8 @@ async def _linkedin(queries: list[str], location: str, remote: str, source: str)
                 log.warning("digest linkedin '%s' (%s) failed: %s", q, location, exc)
                 return []
         return [j for j in (_norm(r.get("title"), r.get("company"), r.get("location"), r.get("url"), source,
-                                   r.get("snippet") or r.get("content"), r.get("date")) for r in rows) if j]
+                                   r.get("snippet") or r.get("content"), r.get("date"),
+                                   "published" if r.get("date") else None) for r in rows) if j]
 
     return [j for batch in await asyncio.gather(*(one(q) for q in queries)) for j in batch]
 
@@ -91,7 +99,7 @@ async def _canada_ats() -> list[dict]:
         log.warning("digest ats failed: %s", exc)
         return []
     return [j for j in (_norm(r.get("title"), r.get("company"), r.get("location"), r.get("url"), r.get("source", "ats"),
-                               r.get("snippet"), r.get("posted")) for r in rows) if j]
+                               r.get("snippet"), r.get("posted"), r.get("posted_kind")) for r in rows) if j]
 
 
 # ── Get on Board (Chile / LATAM) ──────────────────────────────────────────────
