@@ -93,8 +93,54 @@ _FOREIGN = re.compile(
     r"pakistan|nigeria|kenya|egypt|ukraine)\b", re.I)
 
 
+# Places missing from _CA_NAMES that the digest must recognise ("St. John's" has no province code on most ATS boards,
+# and Metro Vancouver suburbs were not all listed).
+_CA_EXTRA = re.compile(
+    r"(\bst\.?\s*john[\u2019']?s\b|\bsaint john[\u2019']s\b|\bcoquitlam\b|\bport moody\b|\bnew westminster\b|\bmaple ridge\b|"
+    r"\bpitt meadows\b|\bwhite rock\b|\btsawwassen\b|\bmetro vancouver\b|\bgreater vancouver\b|\bmount pearl\b)", re.I)
+
+
+_VANCOUVER_WA = re.compile(r"\bvancouver\b[^,]*,\s*(?:WA\b|washington\b)", re.I)
+
+
+def _is_vancouver_wa(loc: str) -> bool:
+    return bool(_VANCOUVER_WA.search(loc or "")) and not re.search(r"\b(?:BC|B\.C\.|british columbia|canada)\b", loc or "", re.I)
+
+
 def is_canadian_location(loc: str) -> bool:
-    return bool(_CA_NAMES.search(loc) or _CA_CODES.search(loc) or _QC_NAMES.search(loc) or _QC_CODE.search(loc))
+    if _is_vancouver_wa(loc):
+        return False
+    return bool(_CA_NAMES.search(loc) or _CA_CODES.search(loc) or _CA_EXTRA.search(loc)
+                or _QC_NAMES.search(loc) or _QC_CODE.search(loc))
+
+
+# Cities that share the same base practicality for the user (configured 2026-11-29). Richmond/Delta/Langley exist
+# outside BC, so they only count with a BC marker in the same location string.
+_METRO_VAN_NAMES = re.compile(
+    r"\b(vancouver|burnaby|surrey|coquitlam|port moody|new westminster|maple ridge|pitt meadows|white rock|tsawwassen|"
+    r"metro vancouver|greater vancouver)\b", re.I)
+_METRO_VAN_AMBIGUOUS = re.compile(r"\b(richmond|delta|langley)\b", re.I)
+_BC_MARK = re.compile(r"\b(bc|b\.c\.|british columbia)\b", re.I)
+_PRIORITY_CITIES = (
+    ("Saskatoon", re.compile(r"\bsaskatoon\b", re.I)),
+    ("Regina", re.compile(r"\bregina\b", re.I)),
+    ("St. John's", re.compile(r"(\bst\.?\s*john[\u2019']?s\b|\bsaint john[\u2019']s\b)", re.I)),
+    ("Calgary", re.compile(r"\bcalgary\b", re.I)),
+    ("Edmonton", re.compile(r"\bedmonton\b", re.I)),
+)
+
+
+def priority_city(loc: str) -> str | None:
+    """Name of the configured priority city (Metro Vancouver, Saskatoon, Regina, St. John's, Calgary, Edmonton) or None."""
+    loc = loc or ""
+    if _is_vancouver_wa(loc):
+        return None
+    if _METRO_VAN_NAMES.search(loc) or (_METRO_VAN_AMBIGUOUS.search(loc) and _BC_MARK.search(loc)):
+        return "Metro Vancouver"
+    for name, rx in _PRIORITY_CITIES:
+        if rx.search(loc):
+            return name
+    return None
 
 
 def is_quebec_only(loc: str) -> bool:
@@ -208,9 +254,18 @@ _TARGET_ROLE_TITLE = re.compile(
 TARGET_ROLE_FIT_FLOOR = 3
 
 
-def apply_fit_floor(job: dict, f: dict) -> None:
+# Role families the Canada list now discovers. The TITLE only identifies the family (discovery + admission);
+# fit comes from the posting's duties, so these titles get no fit floor in the Canada list.
+_CANADA_FAMILY = re.compile(
+    r"(business systems? analyst|it business analyst|business analyst it|\bhris\b|hr information systems? analyst|hr systems? analyst)")
+
+
+def apply_fit_floor(job: dict, f: dict, list_key: str | None = None) -> None:
     """Raise fit / fit_base to the floor when the title is a target role (modifies the extracted facts in place)."""
-    if not _TARGET_ROLE_TITLE.search(normalize(job.get("title", ""))):
+    title = normalize(job.get("title", ""))
+    if list_key == CANADA and _CANADA_FAMILY.search(title):
+        return
+    if not _TARGET_ROLE_TITLE.search(title):
         return
     for key in ("fit", "fit_base"):
         if key in f:
@@ -336,16 +391,188 @@ def _modality(f: dict) -> str:
 
 # ── CANADA ────────────────────────────────────────────────────────────────────
 
+# ── CANADA: posting text helpers ──────────────────────────────────────────────
+
+OFFICIAL_SOURCES = ("greenhouse", "ashby", "lever")   # company ATS boards: a listed posting is still open
+
+
+def date_status(job: dict) -> str:
+    """verified = a publish date we trust; updated_only = only a last-edited date; undated = no date at all."""
+    if job.get("posted_kind") == "updated":
+        return "updated_only"
+    return "undated" if job.get("days_posted") is None else "verified"
+
+
+def _plain(text: str) -> str:
+    import html as _html
+    t = _html.unescape(text or "")
+    if "&" in t and re.search(r"&(?:#\d+|[a-z]+);", t):   # Greenhouse `content` is HTML-escaped twice
+        t = _html.unescape(t)
+    t = re.sub(r"</?(?:li|p|br|div|ul|ol|h\d|tr|td)[^>]*>", "\n", t, flags=re.I)
+    t = re.sub(r"<[^>]+>", " ", t)
+    return re.sub(r"[ \t\r\f\v]+", " ", t)
+
+
+def _sentences(text: str) -> list[str]:
+    return [x.strip() for x in re.split(r"(?<=[.!?;])\s+|\n+|\s*[•●·]\s*", _plain(text)) if x.strip()]
+
+
+_OPTIONAL_MARK = re.compile(r"\b(asset|preferred|prefer|nice to have|desirable|bonus|a plus|advantage|considered|an asset)\b", re.I)
+_REQUIRED_MARK = re.compile(r"\b(required|requires?|must|mandatory|necessary|essential|minimum|need(?:ed)? to)\b", re.I)
+
+_LICENCE = re.compile(r"(driver[’']?s?[’']?\s*licen[cs]e|driving licen[cs]e|class\s*5\s*licen[cs]e|clean driving (?:record|abstract))", re.I)
+_LICENCE_QUALIFIER = re.compile(r"\b(valid|current|class\s*\d|clean driving)\b", re.I)
+
+
+def driver_license_status(text: str) -> str | None:
+    """'required' (obligatoria), 'preferred' (asset / deseable) or None. Sentence-level: an optional marker in the
+    same sentence wins; an unqualified mention without required/valid wording is not treated as mandatory."""
+    seen_optional = False
+    for sent in _sentences(text):
+        if not _LICENCE.search(sent):
+            continue
+        if _OPTIONAL_MARK.search(sent):
+            seen_optional = True
+        elif _REQUIRED_MARK.search(sent) or _LICENCE_QUALIFIER.search(sent):
+            return "required"
+    return "preferred" if seen_optional else None
+
+
+_DEGREE = re.compile(r"(bachelor|undergraduate degree|university degree|\bb\.?\s?sc\b|degree in|licenciatura)", re.I)
+_EQUIVALENT = re.compile(r"(equivalent|in lieu of|or related experience|or comparable|combination of (?:education|experience))", re.I)
+
+
+def degree_status(text: str) -> str | None:
+    """'equiv_ok' (equivalent experience expressly accepted), 'required', 'preferred', 'mentioned' or None."""
+    seen = set()
+    for sent in _sentences(text):
+        if not _DEGREE.search(sent):
+            continue
+        if _EQUIVALENT.search(sent):
+            seen.add("equiv_ok")
+        elif _OPTIONAL_MARK.search(sent):
+            seen.add("preferred")
+        elif _REQUIRED_MARK.search(sent):
+            seen.add("required")
+        else:
+            seen.add("mentioned")
+    for status in ("equiv_ok", "required", "preferred", "mentioned"):
+        if status in seen:
+            return status
+    return None
+
+
+_LLM_DEGREE = {"required": "required", "required_or_equivalent": "equiv_ok", "preferred": "preferred", "none": "none"}
+
+
+def canada_degree(job: dict, f: dict) -> str:
+    """required | equiv_ok | preferred | none. Posting text decides when it is explicit; otherwise the model's fact."""
+    status = degree_status(job.get("snippet") or "") if has_verified_text(job) else None
+    if status in ("required", "equiv_ok", "preferred"):
+        return status
+    llm = _LLM_DEGREE.get(_s(f.get("degree_requirement")))
+    if llm:
+        return llm
+    return "required" if _b(f.get("bachelor_no_equiv")) else "none"
+
+
+DEGREE_PENALTY = 3
+DEGREE_GAP_TEXT = ("Exige título universitario (obligatorio). El perfil no acredita un grado completado: "
+                   "Ingeniería Industrial en curso (prevista 2027) y diplomas con equivalencia WES.")
+
+_LOGISTICS = (
+    ("presencial / oficina", re.compile(r"(\bon-?site\b|\bin[- ]office\b|\bin[- ]person\b|\b\d\s*days?\b[^.\n]{0,30}\b(?:office|on-?site)\b)", re.I)),
+    ("reubicación", re.compile(r"\brelocat(?:e|ion)\b", re.I)),
+    ("viajes", re.compile(r"(\btravel(?:l?ing)?\b[^.\n]{0,40}\d+\s*%|\d+\s*%[^.\n]{0,20}\btravel)", re.I)),
+    ("turnos / guardias", re.compile(r"\b(shift work|rotating shifts?|evenings?|weekends?|on-?call|night shifts?|after[- ]hours)\b", re.I)),
+    ("residencia exigida", re.compile(r"\bmust (?:currently )?(?:live|reside|be (?:located|based))\b", re.I)),
+)
+
+
+def canada_logistics(job: dict) -> list[dict]:
+    """Explicit logistics written in the posting (kept visible; they do not change the base priority of a city)."""
+    out: list[dict] = []
+    if not has_verified_text(job):
+        return out
+    seen = set()
+    for sent in _sentences(job.get("snippet") or ""):
+        for kind, rx in _LOGISTICS:
+            if kind not in seen and rx.search(sent):
+                seen.add(kind)
+                out.append({"tipo": kind, "texto": sent[:140]})
+    return out
+
+
+_NEGATION = re.compile(r"\b(no|not|cannot|unable|without)\b|n[\u2019']t\b", re.I)
+# (pattern, label, is_positive). A positive statement is ignored in a sentence that contains a negation.
+_PATHWAY_STATEMENTS = (
+    (re.compile(r"(\bLMIA\b|visa sponsorship (?:is )?(?:available|offered|provided)|will sponsor|immigration (?:support|assistance)|relocation and immigration)", re.I),
+     "El aviso menciona apoyo migratorio / LMIA (declaración del aviso, no verificada)", True),
+    (re.compile(r"(\bno (?:visa )?sponsorship|(?:do(?:es)?\s+not|don[\u2019']t|cannot|can[\u2019']t|will not|won[\u2019']t|not (?:able|willing) to|unable to)\s+"
+                r"(?:offer|provide|support)\b[^.\n]{0,30}?(?:sponsorship|visa|immigration|work permit)|"
+                r"(?:cannot|can[\u2019']t|will not|won[\u2019']t|unable to|not able to)\s+sponsor|without (?:visa )?sponsorship)", re.I),
+     "El aviso NO ofrece patrocinio", False),
+    (re.compile(r"(must be (?:legally )?(?:authori[sz]ed|eligible|entitled) to work in canada|legally (?:authori[sz]ed|entitled) to work|work authori[sz]ation (?:is )?required|right to work in canada)", re.I),
+     "El aviso exige autorización vigente para trabajar en Canadá", False),
+    (re.compile(r"(canadian citizens?(?: or| and|/)? permanent residents?|permanent residents? only|citizens? only)", re.I),
+     "El aviso limita a ciudadanos / residentes permanentes", False),
+    (re.compile(r"(open work permit|\bPGWP\b|\bCPTPP\b|\bCUSMA\b|\bCCFTA\b)", re.I),
+     "El aviso menciona un permiso o tratado concreto", False),
+)
+
+
+def _pathway_statements(text: str) -> list[str]:
+    found: list[str] = []
+    for sent in _sentences(text):
+        negated = bool(_NEGATION.search(sent))
+        for rx, label, positive in _PATHWAY_STATEMENTS:
+            if label not in found and rx.search(sent) and not (positive and negated):
+                found.append(label)
+    return found
+
+
+def canada_pathway(job: dict, f: dict) -> dict:
+    """Possible immigration pathway shown APART from the ranking. A compatible title alone does not prove a NOC
+    nor employer backing: `possible` is an inference from the title, `confirmed` only what the posting itself says."""
+    _, note = visa_from_title(job.get("title", ""))
+    if note.startswith("NOC"):
+        possible = f"{note} (inferida del título)"
+    elif note.startswith("implementaci"):
+        possible = "TEER 1 / implementación (inferida del título)"
+    elif note == "senior":
+        possible = None
+    else:
+        possible = None
+    confirmed: list[str] = []
+    to_verify = ["Funciones reales del cargo frente al NOC", "Respaldo del empleador (LMIA / tratado / permiso)"]
+    if has_verified_text(job):
+        confirmed = _pathway_statements(job.get("snippet") or "")
+    else:
+        to_verify.append("Aviso sin texto verificado: no se puede confirmar nada")
+    if note == "senior":
+        to_verify.insert(0, "Título sénior: no se infiere ninguna vía")
+    return {"possible": possible, "status": "por verificar", "confirmed": confirmed, "to_verify": to_verify}
+
+
+# ── CANADA: filters and scoring ───────────────────────────────────────────────
+
 def prefilter_canada(job: dict) -> str | None:
     s = get_settings()
     kw = title_prefilter(job)
+    if kw and _CANADA_FAMILY.search(normalize(job.get("title", ""))):
+        kw = None   # Business Systems Analyst / IT Business Analyst / HRIS: admitted by family, fit decided by the duties
     if kw:
         return kw
     if _TOO_SENIOR.search(job.get("title", "")):
         return "titulo_demasiado_senior"
-    days = job.get("days_posted")
-    if days is not None and days > s.digest_max_age_days:
-        return "mas_de_21_dias"
+    # Main list: published within digest_canada_max_age_days. Without a trusted publish date only official open
+    # postings go on (they are shown apart as "fecha no publicada"); anything else cannot be verified.
+    status = date_status(job)
+    if status == "verified":
+        if job.get("days_posted") > s.digest_canada_max_age_days:
+            return f"mas_de_{s.digest_canada_max_age_days}_dias"
+    elif job.get("source") not in OFFICIAL_SOURCES:
+        return "sin_fecha_verificable"
     loc = job.get("location", "")
     if _has_foreign_only(loc):
         return "fuera_de_canada"
@@ -363,6 +590,13 @@ def postfilter_canada(job: dict, f: dict) -> str | None:
         return "frances_requerido"
     if not is_canadian_location(job.get("location", "")) and not _b(f.get("remote_canada")):
         return "fuera_de_canada"
+    # A valid driver's licence is an exclusion when mandatory. Explicit "asset/preferred" wording in the text wins
+    # over the model; the model is used only when the text says nothing.
+    licence = driver_license_status(job.get("snippet") or "")
+    if licence is None:
+        licence = "required" if _s(f.get("driver_license")) == "required" else None
+    if licence == "required":
+        return "licencia_conducir_obligatoria"
     return None
 
 
@@ -370,8 +604,11 @@ def _canada_practicality(job: dict, f: dict) -> tuple[int, str]:
     loc = job.get("location", "")
     if _b(f.get("remote_canada")) or (re.search(r"\bremote\b", loc, re.I) and is_canadian_location(loc)):
         return 2, "remoto Canadá"
-    if re.search(r"\b(vancouver|toronto)\b", loc, re.I):
-        return 2, "Vancouver/Toronto"
+    city = priority_city(loc)
+    if city:
+        return 2, f"{city}, ciudad prioritaria"
+    if re.search(r"\btoronto\b", loc, re.I):
+        return 2, "Toronto (regla anterior, sin cambio)"
     if is_quebec_only(loc):
         return 0, "Quebec"
     if is_canadian_location(loc):
@@ -379,7 +616,26 @@ def _canada_practicality(job: dict, f: dict) -> tuple[int, str]:
     return 0, "ubicación incierta"
 
 
+def _canada_totals(job: dict, f: dict, raw_legacy: int, raw_rank: int, parts_legacy: list[str], parts_rank: list[str]):
+    """Apply the same caps (no verified text <= 6; foreign-platform/automation/growth-PM total <= 5) to both scales."""
+    out = []
+    for raw, parts in ((raw_legacy, parts_legacy), (raw_rank, parts_rank)):
+        total = max(0, min(10, raw))
+        total, verified = cap_without_text(job, total, parts)
+        if f.get("_fit_cap") and total > FIT_CAP_TOTAL:
+            total = FIT_CAP_TOTAL
+            parts.append(f"tope total {FIT_CAP_TOTAL}/10 por encaje")
+        out.append((total, verified))
+    return out
+
+
 def score_canada(job: dict, f: dict) -> dict:
+    """Two explicit scales, both 0-10 with the SAME caps:
+      * `score`      = the contract existing consumers read (calibration, DigestSent, saved jobs): the original formula
+                       Ajuste + Dif + Visa(inferred from the title) + Prac + penalties, with its caps.
+      * `rank_score` = the Canada job ranking: Ajuste + Dif + Prac + penalties. The immigration contribution inferred
+                       from the title does NOT enter; it is shown apart in `pathway`.
+    The digest orders, applies `min_score` and trims the Canada list by `rank_score`."""
     fit = _i(f.get("fit"), 0, 4)
     sp = _s(f.get("spanish"))
     domain = _b(f.get("domain_match"))
@@ -388,21 +644,30 @@ def score_canada(job: dict, f: dict) -> dict:
     visa, visa_note = visa_from_title(job.get("title", ""))
     prac, prac_note = _canada_practicality(job, f)
     pen, pen_notes = 0, []
-    if _b(f.get("bachelor_no_equiv")):
-        pen -= 3
-        pen_notes.append("Bachelor sin 'or equivalent' −3")
+    degree = canada_degree(job, f)
+    degree_gap = None
+    if degree == "required":
+        pen -= DEGREE_PENALTY
+        pen_notes.append(f"Título universitario obligatorio −{DEGREE_PENALTY}")
+        degree_gap = DEGREE_GAP_TEXT
+    elif degree == "equiv_ok":
+        pen_notes.append("Título universitario: acepta experiencia equivalente (sin penalización)")
+    elif degree == "preferred":
+        pen_notes.append("Título universitario deseable (sin penalización)")
     if is_quebec_only(job.get("location", "")):
         pen -= 2
         pen_notes.append("Quebec −2")
-    total = max(0, min(10, fit + diff + visa + prac + pen))
     cap_note = f" (tope: {f['_fit_cap']})" if f.get("_fit_cap") else ""
-    parts = [f"Ajuste {fit}/4{cap_note}", f"Dif {diff}/2 ({diff_note})", f"Visa {visa}/2 ({visa_note})", f"Prac {prac}/2 ({prac_note})"] + pen_notes
-    total, verified = cap_without_text(job, total, parts)
-    if f.get("_fit_cap") and total > FIT_CAP_TOTAL:
-        total = FIT_CAP_TOTAL
-        parts.append(f"tope total {FIT_CAP_TOTAL}/10 por encaje")
-    return {"score": total, "components": {"ajuste": fit, "diferenciador": diff, "visa": visa, "practicidad": prac, "penalizacion": pen},
-            "reason": " | ".join(parts), "text_verified": verified}
+    common = [f"Ajuste {fit}/4{cap_note}", f"Dif {diff}/2 ({diff_note})"]
+    parts_legacy = common + [f"Visa {visa}/2 ({visa_note})", f"Prac {prac}/2 ({prac_note})"] + pen_notes
+    parts_rank = common + [f"Prac {prac}/2 ({prac_note})"] + pen_notes
+    (total, _), (rank, verified) = _canada_totals(job, f, fit + diff + visa + prac + pen, fit + diff + prac + pen,
+                                                  parts_legacy, parts_rank)
+    return {"score": total, "rank_score": rank,
+            "components": {"ajuste": fit, "diferenciador": diff, "practicidad": prac, "penalizacion": pen, "visa": visa},
+            "reason": " | ".join(parts_rank), "reason_legacy": " | ".join(parts_legacy), "text_verified": verified,
+            "pathway": canada_pathway(job, f), "degree": degree, "degree_gap": degree_gap,
+            "logistics": canada_logistics(job), "date_status": date_status(job)}
 
 
 # ── CHILE ─────────────────────────────────────────────────────────────────────

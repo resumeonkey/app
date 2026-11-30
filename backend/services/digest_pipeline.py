@@ -43,14 +43,20 @@ laboratories, healthcare, retail stores, or ISO/inspection/food-safety quality c
 
 _SCHEMAS = {
     CANADA: """LIST: CANADA. Priority titles, best first: Implementation Specialist/Analyst/Consultant, Onboarding Specialist, Solutions Consultant (junior to mid);
-technical roles that ask for Spanish; manual QA Analyst / UAT; Application Support / Technical Support Tier 2.
+technical roles that ask for Spanish; manual QA Analyst / UAT; Application Support / Technical Support Tier 2 (L2);
+Business Systems Analyst, IT Business Analyst and HRIS Analyst. For these LAST THREE the title only names the role FAMILY: judge "fit" by the DUTIES in the text.
 Keys:
 "fit" (int 0-4): 4 = a priority implementation/onboarding/solutions title at junior-mid level; 3 = technical role that asks for Spanish, or manual QA/UAT that matches the profile;
  2 = application/technical support Tier 2 or an adjacent IT role; 1 = loosely related; 0 = unrelated. Subtract 1-2 if clearly senior or needs skills the profile lacks.
+ For Business Systems Analyst / IT Business Analyst / HRIS Analyst: 4 or 3 only when the duties are requirements gathering, configuration, UAT, support or implementation of business systems;
+ 2 when the duties are mostly reporting/analytics or need a platform the profile lacks; 0-1 when the duties are unrelated (finance, data science, sales).
 "remote_canada" (bool; fully remote role open to people in Canada), "french_required" (bool; French required or listed as bilingual French, or the posting is written in French),
 "posting_language" ("en"|"fr"|"es"|"other"), "spanish" ("required"|"asset"|"none"; Spanish named as required/asset),
 "domain_match" (bool; contact centre, ITSM, field service/maintenance, telecom or AI domain),
-"bachelor_no_equiv" (bool; requires a Bachelor's degree and the text does NOT say "or equivalent" experience).""",
+"bachelor_no_equiv" (bool; requires a Bachelor's degree and the text does NOT say "or equivalent" experience),
+"degree_requirement" ("required"|"required_or_equivalent"|"preferred"|"none"; required = a Bachelor's/university degree is mandatory with no equivalent accepted;
+ required_or_equivalent = the text expressly accepts equivalent experience; preferred = the degree is only an asset/preferred/desirable; none = not mentioned),
+"driver_license" ("required"|"preferred"|"none"; required ONLY if a valid driver's licence is mandatory; an asset/preferred licence is "preferred").""",
     CHILE: """LIST: CHILE. Target titles: Product Owner, Product Manager (only if it does not require experience the candidate lacks, e.g. financial industry), Analista QA,
 Analista funcional, Consultor/Especialista de implementación, Analista de sistemas, Business Analyst. Senior roles ARE fine here.
 Keys:
@@ -90,16 +96,18 @@ _KEY_FACTS = re.compile(
     r"(french|fran[cç]ais|fran[cç]ais|franc[eé]s|spanish|espa[nñ]ol|bilingual|biling[uü]e|english|ingl[eé]s|degree|bachelor|diploma|licenciatura|titulaci[oó]n|"
     r"ingenier|years?\b|a[nñ]os?\b|experience|experiencia|salary|salario|sueldo|renta|remuneraci|remote|remoto|hybrid|h[ií]brid|on-?site|presencial|in-office|"
     r"visa|citizen|residen|work permit|timezone|time zone|contractor|contrato|employer of record|\bEOR\b|agency|consultora|financ|bank|fintech|industry|industria)", re.I)
+# Canada also needs the sentences about driver's licence, equivalent experience and sponsorship (other lists keep _KEY_FACTS).
+_KEY_FACTS_CANADA = re.compile(_KEY_FACTS.pattern[:-1] + r"|licen[cs]e|driving|equivalent|sponsor|lmia|authori[sz]ed to work)", re.I)
 
 
-def _excerpt(text: str, limit: int = 1500, head: int = 400) -> str:
+def _excerpt(text: str, limit: int = 1500, head: int = 400, key_facts: "re.Pattern" = _KEY_FACTS) -> str:
     """Model input: the start of the posting plus the sentences that carry the decisive facts (language, degree, years, modality, pay)."""
     text = re.sub(r"\s+", " ", text or "").strip()
     if len(text) <= limit:
         return text
     out, used = [text[:head]], head
     for sent in re.split(r"(?<=[.!?:;])\s+", text[head:]):
-        if _KEY_FACTS.search(sent):
+        if key_facts.search(sent):
             if used + len(sent) + 1 > limit:
                 break
             out.append(sent)
@@ -107,11 +115,11 @@ def _excerpt(text: str, limit: int = 1500, head: int = 400) -> str:
     return " ".join(out)
 
 
-def _job_block(i: int, j: dict) -> str:
+def _job_block(i: int, j: dict, key_facts: "re.Pattern" = _KEY_FACTS) -> str:
     days = j.get("days_posted")
     return (f"### {i}\nTitle: {j.get('title')}\nCompany: {j.get('company')}\nLocation: {j.get('location')}\n"
             f"Source: {j.get('source')}\nPosted: {'unknown' if days is None else f'{days} days ago'}\n"
-            f"Text: {_excerpt(j.get('snippet') or '')}")
+            f"Text: {_excerpt(j.get('snippet') or '', key_facts=key_facts)}")
 
 
 def _parse(raw: str) -> list[dict]:
@@ -136,7 +144,7 @@ async def extract_facts(list_key: str, jobs: list[dict], provider: str, model: s
                     return
                 if wait:
                     await asyncio.sleep(wait)
-                user = "\n\n".join(_job_block(k, chunk[p]) for k, p in enumerate(pending))
+                user = "\n\n".join(_job_block(k, chunk[p], _KEY_FACTS_CANADA if list_key == CANADA else _KEY_FACTS) for k, p in enumerate(pending))
                 try:
                     raw = await call_llm(prov, mod, system, user, json_mode=True, temperature=0.0)
                     for row in _parse(raw):
@@ -444,7 +452,36 @@ def build_item(list_key: str, job: dict, f: dict, scored: dict) -> dict:
         item["applies_to"] = scored.get("applies_to")
         item["employment_type"] = _s(f.get("employment_type")) or "unknown"
         item["timezone"] = f.get("timezone")
+    if list_key == CANADA:
+        # Migration pathway, degree gap, logistics and date status are shown APART from the score.
+        for key in ("rank_score", "pathway", "degree", "degree_gap", "logistics", "date_status"):
+            item[key] = scored.get(key)
+        item["days_updated"] = job.get("days_updated")
     return item
+
+
+def _canada_rank_key(item: dict):
+    """Order of the Canada list: rank_score (job score, no inferred immigration), then job fit, then practicality, then the most recent posting."""
+    c = item.get("components") or {}
+    days = item.get("days_posted")
+    return (-item.get("rank_score", item["score"]), -c.get("ajuste", 0), -c.get("practicidad", 0), 10_000 if days is None else days)
+
+
+def split_canada_sections(items: list[dict], max_main: int, max_undated: int, min_fit: int = 3) -> tuple[list[dict], list[dict]]:
+    """Main list = postings with a verified publish date. Official open postings with good fit but no verifiable
+    publish date (undated, or only a last-updated date) go in a separate section."""
+    main = [i for i in items if (i.get("date_status") or "verified") == "verified"]
+    undated = [i for i in items if i.get("date_status") in ("undated", "updated_only")
+               and (i.get("components") or {}).get("ajuste", 0) >= min_fit]
+    return main[:max_main], undated[:max_undated]
+
+
+def select_canada(items: list[dict], min_score: int, max_main: int, max_undated: int) -> tuple[list[dict], list[dict]]:
+    """Single place where the Canada list is cut. Scale of `min_score` = `rank_score` (the job score the email shows,
+    without the immigration contribution inferred from the title). Order = `_canada_rank_key`; main list trimmed to
+    `max_main`, «fecha no publicada» to `max_undated` (those need Ajuste >= 3)."""
+    pool = sorted((i for i in items if i.get("rank_score", i["score"]) >= min_score), key=_canada_rank_key)
+    return split_canada_sections(pool, max_main, max_undated)
 
 
 async def process_list(list_key: str, jobs: list[dict], provider: str, model: str, *, enrich: bool = True) -> tuple[list[dict], dict, dict]:
@@ -491,7 +528,7 @@ async def process_list(list_key: str, jobs: list[dict], provider: str, model: st
             drops["llm_sin_respuesta"] += 1
             outcomes[job["url"]] = ("discard", "llm_sin_respuesta", None)
             continue
-        apply_fit_floor(job, f)
+        apply_fit_floor(job, f, list_key)
         apply_fit_cap(job, f)
         reason = POSTFILTERS[list_key](job, f)
         if reason:
@@ -507,7 +544,10 @@ async def process_list(list_key: str, jobs: list[dict], provider: str, model: st
         item = build_item(list_key, job, f, scored)
         outcomes[job["url"]] = ("score", item, f)
         scored_items.append(item)
-    scored_items.sort(key=lambda x: x["score"], reverse=True)
+    if list_key == CANADA:
+        scored_items.sort(key=_canada_rank_key)
+    else:
+        scored_items.sort(key=lambda x: x["score"], reverse=True)
     stats["scored"] = len(scored_items)
     stats["without_verified_text"] = sum(1 for i in scored_items if not i.get("text_verified", True))
     stats["dropped"] = dict(drops)
