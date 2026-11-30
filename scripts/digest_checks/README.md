@@ -29,3 +29,11 @@ edited by these scripts.
 | Admisión por título de Chile/Remoto idéntica a `master` (variable sin definir y con override) y Canadá admite las familias nuevas | `python scripts/digest_checks/title_admission_vs_base.py [--override "a,b"]` |
 
 `digest_title_keywords` keeps the code default of `master`; Canada admits Business Systems Analyst / IT Business Analyst / HRIS by title family (`_CANADA_FAMILY`), independent of that variable.
+
+## Provisional Ajuste (Canada `rank_score`)
+
+Without a verified description (`has_verified_text`, the same criterion as «sin texto verificado») the Ajuste that ranks is capped at 2/4 in `score_canada`, after `apply_fit_floor`. The e-mail shows «Ajuste provisional 2/4: descripción no verificada». `score` is unchanged.
+
+| What | Command |
+|---|---|
+| Before/after with the 5 postings of the 2026-11-30 digest (anonymized) + a verified competitor for the last slot | `python scripts/digest_checks/canada_fit_cap_preview.py --repo /path/to/base-worktree --out before.json --html before.html` then `... --out after.json --html after.html --check` then `... --compare before.json after.json` |

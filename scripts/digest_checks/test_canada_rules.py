@@ -212,5 +212,63 @@ class ScoreScales(unittest.TestCase):
         self.assertEqual(len(main), 2)                                     # trim after ordering
 
 
+class ProvisionalFit(unittest.TestCase):
+    """Without a verified description the Ajuste that ranks is capped at 2/4 (after the title floor); `score` is untouched."""
+
+    def _run(self, title, text, fit, list_key=None):
+        j = job(title=title, text=text)
+        f = {"fit": fit, "fit_base": fit}
+        r.apply_fit_floor(j, f, r.CANADA)
+        return j, f, r.score_canada(j, f)
+
+    def test_cap_applies_without_text_and_is_labelled(self):
+        _, _, s = self._run("Implementation Specialist", "Short.", 4)
+        self.assertEqual(s["components"]["ajuste"], 2)
+        self.assertEqual(s["components"]["ajuste_sin_tope"], 4)
+        self.assertTrue(s["components"]["ajuste_provisional"])
+        self.assertIn("Ajuste provisional 2/4: descripción no verificada", s["reason"])
+        self.assertFalse(s["text_verified"])
+
+    def test_floor_cannot_restore_it(self):
+        j, f, s = self._run("Implementation Analyst", "Short.", 1)     # model 1 -> floor 3 -> cap 2
+        self.assertEqual(f["fit"], r.TARGET_ROLE_FIT_FLOOR)
+        self.assertEqual(s["components"]["ajuste"], 2)
+
+    def test_verified_text_keeps_its_fit(self):
+        for fit in (3, 4):
+            _, _, s = self._run("Implementation Specialist", FILLER * 4, fit)
+            self.assertEqual(s["components"]["ajuste"], fit)
+            self.assertFalse(s["components"]["ajuste_provisional"])
+            self.assertNotIn("provisional", s["reason"])
+            self.assertTrue(s["text_verified"])
+
+    def test_no_label_when_no_cap_is_applied(self):
+        _, _, s = self._run("Business Systems Analyst", "Short.", 2)   # no floor in Canada for this family, fit already 2
+        self.assertEqual(s["components"]["ajuste"], 2)
+        self.assertFalse(s["components"]["ajuste_provisional"])
+        self.assertNotIn("provisional", s["reason"])
+
+    def test_score_is_unchanged_by_the_cap(self):
+        j = job(title="Implementation Specialist", text="Short.")
+        s = r.score_canada(j, {"fit": 4})
+        self.assertEqual(s["score"], min(r.NO_TEXT_MAX_SCORE, 4 + 0 + r.visa_from_title(j["title"])[0] + 2))   # legacy formula, fit 4
+        self.assertEqual(s["rank_score"], 2 + 0 + 2)
+        self.assertEqual(s["components"]["ajuste"], 2)
+
+    def test_same_criterion_as_sin_texto_verificado(self):
+        for text in ("", "Short.", "Please log in to view this job. " * 20):
+            j = job(text=text)
+            s = r.score_canada(j, {"fit": 4})
+            self.assertEqual(s["text_verified"], r.has_verified_text(j))
+            self.assertEqual(s["components"]["ajuste_provisional"], not r.has_verified_text(j))
+
+    def test_sorting_and_sections_use_the_capped_fit(self):
+        def item(title, fit_rank, ds_="verified"):
+            return {"title": title, "url": title, "score": 6, "rank_score": 4, "date_status": ds_, "days_posted": 1,
+                    "components": {"ajuste": fit_rank, "practicidad": 2}}
+        _, undated = select_canada([item("a", 2, "undated"), item("b", 3, "undated")], 0, 5, 3)
+        self.assertEqual([i["title"] for i in undated], ["b"])         # a provisional 2/4 is not «buen calce»
+
+
 if __name__ == "__main__":
     unittest.main()

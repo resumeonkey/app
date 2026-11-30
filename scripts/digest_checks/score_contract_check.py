@@ -6,7 +6,7 @@ Checks that the Canada `score` keeps the contract of `master` and that `rank_sco
 1. Builds a temporary git worktree of the base commit (default: production `master` 9453f13) and scores the SAME grid
    of postings/facts with the base `score_canada` and with this branch's. `score` must be IDENTICAL on every case where the
    inputs this PR deliberately changed do not apply (locations other than the new priority cities; degree handled by facts).
-2. `rank_score` must equal `score` minus the title-inferred visa contribution, with the same caps (no verified text <= 6;
+2. `rank_score` = Ajuste (capped at 2/4 without a verified description) + Dif + Prac + penalties, with the same caps (no verified text <= 6;
    foreign-platform / automation / growth-PM total <= 5), clamped to 0..10.
 No model, network, database or e-mail. Exit code 1 on any mismatch.
 """
@@ -84,15 +84,16 @@ def main():
         if c["loc"].endswith("QC"):
             pen -= 2
         diff = 2 if c["spanish"] in ("required", "asset") else (1 if c["domain"] else 0)
-        raw = max(0, min(10, c["fit"] + diff + n["prac"] + pen))
+        rank_fit = c["fit"] if c["text"] else min(c["fit"], 2)   # provisional Ajuste: no verified description => max 2/4
+        raw = max(0, min(10, rank_fit + diff + n["prac"] + pen))
         if not c["text"]:
             raw = min(raw, 6)
         if c["cap"] and raw > 5:
             raw = 5
         bad_rank += raw != n["rank"]
-    print(f"[2] rank_score = ajuste+dif+prac+pen con los mismos topes en {len(cases) - bad_rank}/{len(cases)} casos")
+    print(f"[2] rank_score = ajuste (máx 2 sin texto verificado)+dif+prac+pen con los mismos topes en {len(cases) - bad_rank}/{len(cases)} casos")
     never_above = sum(n["rank"] <= n["score"] for n in new)
-    print(f"[3] rank_score <= score (la visa inferida solo suma) en {never_above}/{len(cases)} casos")
+    print(f"[3] rank_score <= score (visa inferida y tope provisional solo restan) en {never_above}/{len(cases)} casos")
     ok = not bad_score and not bad_rank and never_above == len(cases)
     print("RESULTADO:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
