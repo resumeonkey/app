@@ -321,6 +321,7 @@ _NO_TEXT_MARKERS = ("just a moment", "performing security verification", "captch
                     "sign in to view", "join now to see", "authwall", "skip to main content", "verify you are human")
 MIN_VERIFIED_TEXT_CHARS = 300
 NO_TEXT_MAX_SCORE = 6
+UNVERIFIED_FIT_CAP = 2   # Canada rank_score: Ajuste ceiling while the description is not verified
 
 
 def has_verified_text(job: dict) -> bool:
@@ -635,8 +636,15 @@ def score_canada(job: dict, f: dict) -> dict:
                        Ajuste + Dif + Visa(inferred from the title) + Prac + penalties, with its caps.
       * `rank_score` = the Canada job ranking: Ajuste + Dif + Prac + penalties. The immigration contribution inferred
                        from the title does NOT enter; it is shown apart in `pathway`.
-    The digest orders, applies `min_score` and trims the Canada list by `rank_score`."""
+    The digest orders, applies `min_score` and trims the Canada list by `rank_score`.
+
+    `rank_score` also uses a PROVISIONAL Ajuste: without a verified description (same criterion as «sin texto verificado»,
+    `has_verified_text`) the Ajuste that ranks is capped at 2/4. It is applied here, after `apply_fit_floor` has run, so the
+    title floor cannot restore it. `score` keeps the model's Ajuste (contract for existing consumers)."""
     fit = _i(f.get("fit"), 0, 4)
+    has_text = has_verified_text(job)
+    rank_fit = fit if has_text else min(fit, UNVERIFIED_FIT_CAP)
+    provisional = rank_fit < fit
     sp = _s(f.get("spanish"))
     domain = _b(f.get("domain_match"))
     diff = 2 if sp in ("required", "asset") else (1 if domain else 0)
@@ -658,13 +666,15 @@ def score_canada(job: dict, f: dict) -> dict:
         pen -= 2
         pen_notes.append("Quebec −2")
     cap_note = f" (tope: {f['_fit_cap']})" if f.get("_fit_cap") else ""
-    common = [f"Ajuste {fit}/4{cap_note}", f"Dif {diff}/2 ({diff_note})"]
-    parts_legacy = common + [f"Visa {visa}/2 ({visa_note})", f"Prac {prac}/2 ({prac_note})"] + pen_notes
-    parts_rank = common + [f"Prac {prac}/2 ({prac_note})"] + pen_notes
-    (total, _), (rank, verified) = _canada_totals(job, f, fit + diff + visa + prac + pen, fit + diff + prac + pen,
+    dif_part = f"Dif {diff}/2 ({diff_note})"
+    rank_fit_part = (f"Ajuste provisional {rank_fit}/4: descripción no verificada" if provisional else f"Ajuste {fit}/4{cap_note}")
+    parts_legacy = [f"Ajuste {fit}/4{cap_note}", dif_part, f"Visa {visa}/2 ({visa_note})", f"Prac {prac}/2 ({prac_note})"] + pen_notes
+    parts_rank = [rank_fit_part, dif_part, f"Prac {prac}/2 ({prac_note})"] + pen_notes
+    (total, _), (rank, verified) = _canada_totals(job, f, fit + diff + visa + prac + pen, rank_fit + diff + prac + pen,
                                                   parts_legacy, parts_rank)
     return {"score": total, "rank_score": rank,
-            "components": {"ajuste": fit, "diferenciador": diff, "practicidad": prac, "penalizacion": pen, "visa": visa},
+            "components": {"ajuste": rank_fit, "ajuste_sin_tope": fit, "ajuste_provisional": provisional, "diferenciador": diff,
+                          "practicidad": prac, "penalizacion": pen, "visa": visa},
             "reason": " | ".join(parts_rank), "reason_legacy": " | ".join(parts_legacy), "text_verified": verified,
             "pathway": canada_pathway(job, f), "degree": degree, "degree_gap": degree_gap,
             "logistics": canada_logistics(job), "date_status": date_status(job)}
