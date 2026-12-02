@@ -33,7 +33,8 @@ def _jina_headers(extra: dict | None = None) -> dict:
     h = {"X-Return-Format": "markdown", "X-Timeout": "20"}
     if extra:
         h.update(extra)
-    key = get_settings().jina_api_key
+    settings = get_settings()
+    key = "" if settings.groq_only else settings.jina_api_key
     if key and not _jina_key_disabled:
         h["Authorization"] = f"Bearer {key}"
     return h

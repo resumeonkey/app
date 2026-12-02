@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     app_name: str = "Resumonkey"
     debug: bool = False
+    groq_only: bool = False
 
     # Database — SQLite for local dev, PostgreSQL (Supabase) for prod
     database_url: str = "sqlite:///./resume_adapter.db"

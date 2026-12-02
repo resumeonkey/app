@@ -150,3 +150,39 @@ Los prompts están en `backend/prompts/*.txt` y se pueden editar sin tocar códi
 - **Historial de versiones** — ver todas las adaptaciones por empresa/rol
 - **Editor manual** — modificar el texto adaptado antes de generar el docx
 - **Export tracking** — saber cuándo descargaste y postulaste cada versión
+
+## Ejecutar sin servidor pagado
+
+En Windows, abre `start.bat` desde la copia actualizada del proyecto. Abre la
+aplicación en `http://127.0.0.1:8000`. Usa Python 3.11 y Node.js. En `.env`,
+configura una clave **Groq Free**. El iniciador limita la IA a Groq y el lector
+Jina trabaja sin clave. No habilites facturación en la cuenta que entrega esa
+clave. Para una instalación nueva puedes usar SQLite y almacenamiento local.
+Para conservar los datos que ya están en Supabase, conserva sus valores de
+PostgreSQL y Storage en el `.env` local si el proyecto sigue en Free.
+
+### Correo de ofertas con GitHub Actions
+
+El flujo **Daily Digest without Render** ejecuta el mismo digest en un runner
+estándar de GitHub del repositorio público. No llama a la API de Render.
+Conserva el horario de lunes a viernes a las 14:17 UTC. El correo incluye los
+enlaces originales de las ofertas. El botón «Preparar kit» requiere una API
+pública y se omite mientras la aplicación se use en el PC.
+
+En **Settings → Secrets and variables → Actions**, configura estos secretos
+desde tus cuentas existentes:
+
+- `DIGEST_DATABASE_URL`: conexión PostgreSQL de tu proyecto Supabase Free
+  existente, para preservar el historial. Usa el pooler de sesión si la
+  conexión directa de Supabase no está disponible desde el runner.
+- `DIGEST_FREE_GROQ_API_KEY`: clave de Groq Free.
+- `DIGEST_FREE_RESEND_API_KEY`: clave de Resend Free.
+- `DIGEST_RECIPIENT_EMAIL`: dirección que recibe el correo.
+
+Define la variable `DIGEST_FROM_EMAIL` con el remitente que Resend autoriza.
+Ejecuta primero **Run workflow** con **send** desactivado. El modo de prueba
+no envía correo ni modifica el historial de ofertas. Después habilita el
+horario con la variable `FREE_DIGEST_ENABLED=true`. GitHub puede retrasar o
+descartar ejecuciones programadas y desactiva los horarios de repositorios
+públicos tras 60 días sin actividad. Si una ejecución no llega, usa el
+disparador manual. Mantén Supabase, Groq y Resend en sus planes gratuitos.
