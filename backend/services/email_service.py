@@ -137,6 +137,8 @@ def _kit_button(url: str) -> str:
     if not url:
         return ""
     base = get_settings().public_base_url.rstrip("/")
+    if not base:
+        return ""
     kit_url = f"{base}/api/kits/new?job_url={quote(url, safe='')}"
     return (f'<a class="btn" style="background:#eef2f7;color:#1e3a5f;margin-left:6px" '
             f'href="{html.escape(kit_url, quote=True)}" target="_blank">🧰 Preparar kit</a>')

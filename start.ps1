@@ -1,6 +1,8 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
+$env:GROQ_ONLY = "true"
+$env:PUBLIC_BASE_URL = "http://127.0.0.1:8000"
 
 Write-Host ""
 Write-Host "  ================================================" -ForegroundColor Cyan
@@ -35,7 +37,7 @@ if (-not (Test-Path "venv\Scripts\python.exe")) {
     if ($LASTEXITCODE -ne 0) { Read-Host "  [ERROR] No se pudo crear venv. Enter para cerrar"; exit 1 }
 
     Write-Host "  [SETUP] Instalando dependencias (1-2 min)..." -ForegroundColor Yellow
-    & venv\Scripts\pip.exe install -r backend\requirements.local.txt -q --disable-pip-version-check
+    & venv\Scripts\pip.exe install -r backend\requirements.txt -q --disable-pip-version-check
     if ($LASTEXITCODE -ne 0) { Read-Host "  [ERROR] Fallo pip install. Enter para cerrar"; exit 1 }
     Write-Host "  Dependencias instaladas" -ForegroundColor Green
 }
@@ -52,6 +54,8 @@ if (-not (Test-Path "frontend\out\index.html")) {
 
     Push-Location frontend
     if (-not (Test-Path "node_modules\next")) { npm install --silent }
+    $env:RESUMONKEY_STATIC_BUILD = "1"
+    $env:NEXT_PUBLIC_API_URL = "http://127.0.0.1:8000"
     npm run build
     if ($LASTEXITCODE -ne 0) { Pop-Location; Read-Host "  [ERROR] Build fallido. Enter para cerrar"; exit 1 }
     Pop-Location

@@ -1,0 +1,51 @@
+name: Daily Digest without Render
+
+on:
+  schedule:
+    - cron: "17 14 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      send:
+        description: "Send the email using the configured free-tier account"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: digest-standalone
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    if: >-
+      github.repository == 'resumeonkey/app' &&
+      (github.event_name == 'workflow_dispatch' || vars.FREE_DIGEST_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: ${{ secrets.DIGEST_DATABASE_URL }}
+      GROQ_API_KEY: ${{ secrets.DIGEST_FREE_GROQ_API_KEY }}
+      RESEND_API_KEY: ${{ secrets.DIGEST_FREE_RESEND_API_KEY }}
+      DIGEST_RECIPIENT_EMAIL: ${{ secrets.DIGEST_RECIPIENT_EMAIL }}
+      DIGEST_FROM_EMAIL: ${{ vars.DIGEST_FROM_EMAIL }}
+      GROQ_ONLY: "true"
+      PUBLIC_BASE_URL: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Run the digest
+        env:
+          SEND_DIGEST: ${{ github.event_name == 'schedule' || inputs.send }}
+        run: |
+          if [[ "$SEND_DIGEST" == "true" ]]; then
+            python -m backend.run_digest --send
+          else
+            python -m backend.run_digest
+          fi

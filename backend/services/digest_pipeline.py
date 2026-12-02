@@ -132,7 +132,10 @@ def _parse(raw: str) -> list[dict]:
 async def extract_facts(list_key: str, jobs: list[dict], provider: str, model: str) -> list[dict | None]:
     system = _system_prompt(list_key)
     facts: list[dict | None] = [None] * len(jobs)
-    pool = [(provider, model)] + [m for m in _MODEL_POOL if m != (provider, model)]
+    if get_settings().groq_only:
+        pool = [entry for entry in _MODEL_POOL if entry[0] == "groq"]
+    else:
+        pool = [(provider, model)] + [m for m in _MODEL_POOL if m != (provider, model)]
 
     async def run(start: int) -> None:
         chunk = jobs[start:start + _BATCH]
