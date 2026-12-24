@@ -20,7 +20,10 @@ from sqlalchemy.orm import Session
 
 from backend.config import get_settings
 from backend.database import get_db
+from backend.models.adaptation import Adaptation
+from backend.models.application_kit import ApplicationKit
 from backend.models.digest import DigestJob, DigestSent
+from backend.models.saved_job import SavedJob
 from backend.services.digest_fixtures import APPLIED_FIXTURES, FIXTURES, check
 from backend.services.digest_pipeline import (  # noqa: F401
     _canada_rank_key, complete_descriptions, extract_facts, fetch_posting, looks_blocked, process_list, select_canada,
@@ -82,6 +85,20 @@ def _is_applied(job: dict, applied: list[tuple[list[str], str]]) -> bool:
             if not a_title or a_title in title or title in a_title or SequenceMatcher(None, title, a_title).ratio() >= 0.9:
                 return True
     return False
+
+
+def _applied_job_urls(db: Session) -> set[str]:
+    """Exact URLs explicitly marked applied in any application-tracking view.
+
+    A prepared/ready kit or completed CV alone is not proof of an application.
+    These models do not persist employer-issued requisition IDs, so do not
+    infer an applied vacancy from a similar employer/title or source-local ID.
+    """
+    rows = db.query(Adaptation.job_url).filter(Adaptation.applied_at.isnot(None)).union(
+        db.query(ApplicationKit.job_url).filter(ApplicationKit.applied_at.isnot(None)),
+        db.query(SavedJob.url).filter(SavedJob.applied_at.isnot(None)),
+    ).all()
+    return {url for (url,) in rows if url and url.startswith(("https://", "http://"))}
 
 
 def _already_sent_urls(db: Session) -> set[str]:
@@ -192,6 +209,7 @@ async def run_digest(
     """
     s = get_settings()
     applied = _load_applied()
+    applied_urls = _applied_job_urls(db)
     sent_urls = _already_sent_urls(db)
     sent_pairs = _sent_pairs(db)
 
@@ -204,9 +222,11 @@ async def run_digest(
         t0 = time.monotonic()
         jobs, source_counts = await fetch_list_jobs(key)
         log.warning("digest %s: fetched %d jobs in %.0fs %s", key, len(jobs), time.monotonic() - t0, source_counts)
-        fresh = [j for j in jobs if j["url"] not in sent_urls and not _is_applied(j, applied) and not _is_duplicate(j, sent_pairs)]
+        fresh = [j for j in jobs if j["url"] not in applied_urls and j["url"] not in sent_urls
+                 and not _is_applied(j, applied) and not _is_duplicate(j, sent_pairs)]
         items, list_stats, _ = await process_list(key, fresh, llm_provider, llm_model)
         list_stats["sources"] = source_counts
+        list_stats["excluded_applied_url"] = sum(1 for j in jobs if j["url"] in applied_urls)
         list_stats["excluded_applied_or_sent"] = len(jobs) - len(fresh)
         list_stats["seconds"] = round(time.monotonic() - t0)
         return key, len(jobs), items, list_stats, {j["url"]: j for j in fresh}

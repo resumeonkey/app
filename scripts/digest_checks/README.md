@@ -6,6 +6,7 @@ Run from the repo root with the backend dependencies installed.
 |---|---|
 | 15 calibrations, replayed with the facts the real model returned on 2026-11-02 (run 41458397602) | `python scripts/digest_checks/replay_calibration.py` |
 | Unit tests of the Canada rules (licence, degree, pathway, cities, dates, families) | `python -m unittest scripts/digest_checks/test_canada_rules.py -v` |
+| Fresh list deduplication (mocked sources, no network or LLM) | `python -m unittest scripts/digest_checks/test_fresh_identity.py -v` |
 | 19 before/after examples + geographic parity, through the real `process_list` | `python scripts/digest_checks/canada_examples.py --repo . --out after.json --html after.html --check` |
 | Same examples on `master` (use a worktree: `git worktree add /tmp/wt origin/master`) | `python scripts/digest_checks/canada_examples.py --repo /tmp/wt --out before.json --html before.html` |
 | Side-by-side table | `python scripts/digest_checks/canada_examples.py --compare before.json after.json` |
@@ -37,3 +38,14 @@ Without a verified description (`has_verified_text`, the same criterion as «sin
 | What | Command |
 |---|---|
 | Before/after with the 5 postings of the 2026-11-30 digest (anonymized) + a verified competitor for the last slot | `python scripts/digest_checks/canada_fit_cap_preview.py --repo /path/to/base-worktree --out before.json --html before.html` then `... --out after.json --html after.html --check` then `... --compare before.json after.json` |
+
+## Fresh listing identity
+
+Within each fetched list, collapse equal URLs (ignoring only known tracking parameters) and explicit employer-issued requisition numbers scoped to the same employer. Preserve distinct requisitions even when their titles and locations match, and keep unknown or placeholder employer identities rather than guessing. Explicit structured requisition IDs take precedence over text labels. Discarded rows cannot add new aliases that suppress later listings: this is intentionally conservative rather than inferring transitive identity. Canada ATS boards are fetched first, so their listing is retained over a matching portal repost. This does not change the historic sent/applied filters or scoring rubrics.
+
+
+## Explicit application status
+
+The digest excludes exact HTTP(S) posting URLs explicitly marked applied in the application kits, adaptations or saved jobs tables before scoring. A prepared kit/finished CV alone is not enough. The three views do not persist employer-issued requisition IDs, and status is not synchronized across all views: a positive applied flag in any view takes precedence. Different URLs are not treated as matches by the new status filter. Existing CSV and sent-history filters are unchanged. No schema migration is needed for models already initialized by `init_db`.
+
+Offline tests (SQLite and mocked external work): `python -m unittest scripts/digest_checks/test_applied_status.py -v`.

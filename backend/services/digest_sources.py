@@ -15,6 +15,7 @@ import httpx
 
 from backend.config import get_settings
 from backend.services.ats_client import fetch_ats_jobs
+from backend.services.digest_identity import deduplicate_jobs
 from backend.services.digest_rubrics import CANADA, CHILE, REMOTE, parse_days
 from backend.services.job_search import _jina_get, search_jobs_via_jina
 
@@ -49,7 +50,7 @@ def _clean(htm: str, limit: int = 1800) -> str:
     return re.sub(r"\s+", " ", html.unescape(text)).strip()[:limit]
 
 
-def _norm(title, company, location, url, source, snippet="", posted=None, posted_kind=None) -> dict | None:
+def _norm(title, company, location, url, source, snippet="", posted=None, posted_kind=None, requisition_id=None) -> dict | None:
     """posted_kind: "published" | "updated" | None. An updated-only date is NOT a publish date: it is kept apart
     (days_updated) and days_posted stays None so it can never count as a recent publication."""
     title, url = (title or "").strip(), (url or "").strip()
@@ -61,6 +62,8 @@ def _norm(title, company, location, url, source, snippet="", posted=None, posted
         "url": url, "source": source, "snippet": (snippet or "").strip(), "posted": posted,
         "days_posted": days, "posted_kind": posted_kind,
     }
+    if requisition_id:
+        out["requisition_id"] = str(requisition_id)
     if posted_kind == "updated":
         out["days_posted"], out["days_updated"] = None, days
     return out
@@ -99,7 +102,7 @@ async def _canada_ats() -> list[dict]:
         log.warning("digest ats failed: %s", exc)
         return []
     return [j for j in (_norm(r.get("title"), r.get("company"), r.get("location"), r.get("url"), r.get("source", "ats"),
-                               r.get("snippet"), r.get("posted"), r.get("posted_kind")) for r in rows) if j]
+                               r.get("snippet"), r.get("posted"), r.get("posted_kind"), r.get("requisition_id")) for r in rows) if j]
 
 
 # ── Get on Board (Chile / LATAM) ──────────────────────────────────────────────
@@ -264,11 +267,8 @@ async def fetch_list_jobs(list_key: str) -> tuple[list[dict], dict]:
                  "getonboard": _getonboard(REMOTE_QUERIES, remote_only=True),
                  "remoteok": _remoteok(), "himalayas": _himalayas(REMOTE_QUERIES), "weworkremotely": _weworkremotely()}
     results = await asyncio.gather(*parts.values())
-    stats, seen, jobs = {}, set(), []
+    stats, jobs = {}, []
     for name, rows in zip(parts.keys(), results):
         stats[name] = len(rows)
-        for j in rows:
-            if j["url"] not in seen:
-                seen.add(j["url"])
-                jobs.append(j)
-    return jobs, stats
+        jobs.extend(rows)
+    return deduplicate_jobs(jobs), stats

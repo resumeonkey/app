@@ -60,6 +60,7 @@ def _normalize_greenhouse(job: dict, company_name: str) -> dict | None:
         return None
     return {
         "id":       job.get("id", ""),
+        "requisition_id": job.get("requisition_id"),
         "title":    title,
         "company":  company_name,
         "location": location,
